@@ -232,6 +232,16 @@ func (c *Client) CreateApp(ctx context.Context, spec AppSpec) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var mounts []mount.Mount
+	if spec.DataPath != "" {
+		// Kept across deploys: each deploy replaces the container, not this.
+		// Docker fills a new, empty volume with what the image has at the path.
+		vol := AppVolumeName(spec.Name)
+		if _, err := c.cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: vol, Labels: labels("app", spec.Name)}); err != nil {
+			return "", fmt.Errorf("create volume: %w", err)
+		}
+		mounts = []mount.Mount{{Type: mount.TypeVolume, Source: vol, Target: spec.DataPath}}
+	}
 	res, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: AppContainerName(spec.Name),
 		Config: &container.Config{
@@ -244,6 +254,7 @@ func (c *Client) CreateApp(ctx context.Context, spec AppSpec) (string, error) {
 			PortBindings:  bindings,
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 			Resources:     resources(spec.CPUs, spec.MemoryMB),
+			Mounts:        mounts,
 		},
 	})
 	if err != nil {

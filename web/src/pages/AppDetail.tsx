@@ -6,6 +6,7 @@ import { DockerfileCard } from "../components/DockerfileCard";
 import { RunConfigCard } from "../components/RunConfigCard";
 import { EnvCard } from "../components/EnvCard";
 import { GitCard } from "../components/GitCard";
+import { StorageCard } from "../components/StorageCard";
 import { ActivityList } from "../components/Activity";
 import { UsageCard } from "../components/Usage";
 import {
@@ -33,6 +34,7 @@ export function AppDetail() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<AppTab>("deployments");
   const [selected, setSelected] = useState<number | null>(null);
+  const [keepData, setKeepData] = useState(false);
   const system = useQuery({ queryKey: ["system"], queryFn: api.system });
   const app = useQuery({
     queryKey: ["apps", id],
@@ -85,7 +87,7 @@ export function AppDetail() {
     onSuccess: refresh,
   });
   const del = useMutation({
-    mutationFn: () => api.deleteApp(id),
+    mutationFn: () => api.deleteApp(id, keepData),
     onSuccess: () => {
       qc.removeQueries({ queryKey: ["apps", id] });
       refresh();
@@ -400,6 +402,13 @@ export function AppDetail() {
         {a.sourceKind === "git" && (
           <GitCard app={a} className="flex-[1_1_380px]" />
         )}
+        {!inVPS && (
+          <StorageCard
+            app={a}
+            deploying={deploying}
+            className="flex-[1_1_380px]"
+          />
+        )}
         <Card title="Public link" className="flex-[1_1_380px]">
           <div className="flex flex-col gap-5 text-[13px]">
             <DomainSection app={a} />
@@ -477,6 +486,20 @@ export function AppDetail() {
                   ? "The container and LPS's copy of the repository are removed. The repository itself is not touched."
                   : "The container is removed. Your project folder is not touched."}
             </p>
+            {!inVPS && a.dataPath && (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1 accent-[#2d72d2]"
+                  checked={keepData}
+                  onChange={(e) => setKeepData(e.target.checked)}
+                />
+                <span>
+                  Keep the data volume <code>{a.dataVolume}</code>. A new app
+                  with the same name picks it up again.
+                </span>
+              </label>
+            )}
             <Button
               variant="danger"
               className="self-start"
@@ -484,7 +507,7 @@ export function AppDetail() {
               onClick={() => {
                 if (
                   confirm(
-                    `Delete app "${a.name}"? ${inVPS ? "Its folder in the VPS is kept." : "The container is removed; your project folder is not touched."}`,
+                    `Delete app "${a.name}"? ${inVPS ? "Its folder in the VPS is kept." : `The container is removed; your project folder is not touched.${a.dataPath && !keepData ? ` All files in ${a.dataPath} will be lost.` : ""}`}`,
                   )
                 )
                   del.mutate();

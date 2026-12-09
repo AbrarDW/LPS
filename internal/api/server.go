@@ -248,6 +248,7 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/cloudflare", s.handleDisconnectCloudflare)
 			r.Get("/apps/{id}/dockerfile", s.handleGetAppDockerfile)
 			r.Put("/apps/{id}/dockerfile", s.handleSetAppDockerfile)
+			r.Put("/apps/{id}/storage", s.handleSetAppStorage)
 			r.Put("/apps/{id}/run-config", s.handleSetAppRunConfig)
 			r.Get("/apps/{id}/env", s.handleGetAppEnv)
 			r.Put("/apps/{id}/env", s.handleSetAppEnv)

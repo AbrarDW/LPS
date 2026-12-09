@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -45,6 +46,8 @@ type appView struct {
 	LocalURL string `json:"localUrl,omitempty"`
 	// PathURL is its name-based address on the tailnet (https://<pc>.ts.net:8080/<app>/).
 	PathURL string `json:"pathUrl,omitempty"`
+	// DataVolume is the Docker volume holding DataPath, when one is set.
+	DataVolume string `json:"dataVolume,omitempty"`
 }
 
 // maxDockerfile caps a stored Dockerfile (requests are limited to 64 KiB).
@@ -74,6 +77,9 @@ type createAppReq struct {
 	GitBranch  string `json:"gitBranch"`
 	GitToken   string `json:"gitToken"`
 	AutoDeploy bool   `json:"autoDeploy"`
+
+	// DataPath is a folder in the container kept across deploys ("" = none).
+	DataPath string `json:"dataPath"`
 }
 
 func cleanSourcePath(p string) (string, error) {
@@ -82,6 +88,34 @@ func cleanSourcePath(p string) (string, error) {
 	}
 	p = filepath.Clean(p)
 	return p, builder.ValidateDir(p)
+}
+
+// systemDirs can't hold an app's persistent folder: mounting a volume there
+// would hide what the container needs to run.
+var systemDirs = map[string]bool{
+	"/": true, "/bin": true, "/boot": true, "/dev": true, "/etc": true, "/lib": true, "/lib64": true,
+	"/proc": true, "/sbin": true, "/sys": true, "/usr": true, "/usr/bin": true, "/usr/lib": true,
+	"/usr/local": true, "/usr/local/bin": true, "/usr/sbin": true,
+}
+
+// cleanDataPath checks the persistent folder of an app ("" = none) and
+// returns it in canonical form.
+func cleanDataPath(p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "", errors.New("the persistent folder must be an absolute path inside the container, like /data")
+	}
+	if len(p) > 255 || strings.ContainsAny(p, ":,\\\x00\n\r") {
+		return "", errors.New("the persistent folder must be a plain path, like /data or /app/uploads")
+	}
+	p = path.Clean(p)
+	if systemDirs[p] {
+		return "", fmt.Errorf("%s is a system folder; choose a folder for the app's own data, like /data", p)
+	}
+	return p, nil
 }
 
 func validateDockerfile(df string) error {
@@ -99,7 +133,14 @@ func (req *createAppReq) validate() error {
 		return errors.New("name must be 2-31 chars: lowercase letters, digits and '-'")
 	}
 	if req.VPSID > 0 {
+		if strings.TrimSpace(req.DataPath) != "" {
+			return errors.New("a persistent folder is for apps in their own container; an app in a VPS can keep data in the VPS's /home")
+		}
 		return req.validateVPS()
+	}
+	var err error
+	if req.DataPath, err = cleanDataPath(req.DataPath); err != nil {
+		return err
 	}
 	req.VPSPath, req.Packages, req.InstallCmd, req.StartCmd = "", "", "", ""
 	git := req.SourceKind == store.SourceGit
@@ -109,7 +150,6 @@ func (req *createAppReq) validate() error {
 		}
 	} else {
 		req.SourceKind, req.GitURL, req.GitBranch, req.GitToken, req.AutoDeploy = store.SourcePC, "", "", "", false
-		var err error
 		if req.SourcePath, err = cleanSourcePath(req.SourcePath); err != nil {
 			return err
 		}
@@ -140,6 +180,9 @@ func (s *Server) appView(r *http.Request, a *store.App) appView {
 		if v, err := s.store.GetVPS(r.Context(), a.VPSID); err == nil {
 			view.VPSName = v.Name
 		}
+	}
+	if a.DataPath != "" && !a.InVPS() {
+		view.DataVolume = docker.AppVolumeName(a.Name)
 	}
 	view.LocalURL = s.localAppURL(a)
 	s.quickView(r.Context(), a, &view)
@@ -248,12 +291,16 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		VPSID: req.VPSID, SourceKind: req.SourceKind, VPSPath: req.VPSPath,
 		Packages: req.Packages, InstallCmd: req.InstallCmd, StartCmd: req.StartCmd,
 		GitURL: req.GitURL, GitBranch: req.GitBranch, GitToken: req.GitToken, AutoDeploy: req.AutoDeploy,
+		DataPath: req.DataPath,
 	}
 	if err := s.store.CreateApp(r.Context(), a); err != nil {
 		storeError(s, w, err, "app")
 		return
 	}
 	where := "in its own container"
+	if a.DataPath != "" {
+		where += ", keeping " + a.DataPath
+	}
 	if a.InVPS() {
 		where = "in a VPS"
 	}
@@ -431,9 +478,12 @@ func (s *Server) runDeploy(a *store.App, d *store.Deployment, log io.Writer) (st
 	if len(vars) > 0 {
 		fmt.Fprintf(log, "[lps] environment: %d variable(s)\n", len(vars))
 	}
+	if a.DataPath != "" {
+		fmt.Fprintf(log, "[lps] persistent folder: %s (volume %s)\n", a.DataPath, docker.AppVolumeName(a.Name))
+	}
 	cid, err := s.engine.CreateApp(ctx, docker.AppSpec{
 		Name: a.Name, Image: image, ContainerPort: a.ContainerPort, HostPort: a.HostPort,
-		CPUs: a.CPUs, MemoryMB: a.MemoryMB, Env: envList(vars),
+		CPUs: a.CPUs, MemoryMB: a.MemoryMB, Env: envList(vars), DataPath: a.DataPath,
 	})
 	if err != nil {
 		return image, fmt.Errorf("create container: %w", err)
@@ -497,6 +547,7 @@ func (s *Server) handleAppAction(action string) http.HandlerFunc {
 	}
 }
 
+// handleDeleteApp removes an app and, unless ?keepData=true, its data volume.
 func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.loadApp(w, r)
 	if !ok {
@@ -509,6 +560,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errDeployInProgress.Error())
 		return
 	}
+	keepData := r.URL.Query().Get("keepData") == "true"
 	if a.InVPS() {
 		if err := s.removeVPSApp(r.Context(), a); err != nil {
 			writeError(w, http.StatusBadGateway, "remove relay: "+err.Error())
@@ -521,6 +573,14 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.engine.Remove(r.Context(), docker.AppContainerName(a.Name))
 		s.pruneImages(a.Name, 0)
+		// The volume can exist even with no folder set now: it is kept when
+		// the folder is turned off, so check it whatever DataPath says.
+		if !keepData {
+			if err := s.engine.RemoveVolume(r.Context(), docker.AppVolumeName(a.Name)); err != nil {
+				writeError(w, http.StatusBadGateway, "remove data volume: "+err.Error())
+				return
+			}
+		}
 	}
 	// Before the app row goes: its domain row (and so the DNS record id) would go with it.
 	s.dropAppDomain(r.Context(), a)
@@ -532,7 +592,14 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		_ = os.RemoveAll(a.SourcePath) // LPS's own clone, not the user's code
 	}
 	_ = s.engine.RemoveQuickLink(r.Context(), a.Name) // the loop retries if this fails
-	s.warn(r, "app.deleted", subjApp, a.ID, a.Name, "Deleted app %s", a.Name)
+	switch {
+	case a.InVPS() || a.DataPath == "":
+		s.warn(r, "app.deleted", subjApp, a.ID, a.Name, "Deleted app %s", a.Name)
+	case keepData:
+		s.warn(r, "app.deleted", subjApp, a.ID, a.Name, "Deleted app %s (kept its data volume)", a.Name)
+	default:
+		s.warn(r, "app.deleted", subjApp, a.ID, a.Name, "Deleted app %s and its data volume", a.Name)
+	}
 	s.kickRemote()
 	s.kickQuick()
 	w.WriteHeader(http.StatusNoContent)
@@ -690,6 +757,60 @@ func (s *Server) handleSetAppDockerfile(w http.ResponseWriter, r *http.Request) 
 		s.info(r, "app.dockerfile", subjApp, a.ID, a.Name, "%s now builds with the project's Dockerfile", a.Name)
 	} else {
 		s.info(r, "app.dockerfile", subjApp, a.ID, a.Name, "Dockerfile of %s changed", a.Name)
+	}
+	if _, err := s.startDeploy(a); errors.Is(err, errDeployInProgress) {
+		writeError(w, http.StatusConflict, "saved, but a deployment is already running; redeploy when it finishes")
+		return
+	} else if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, s.appView(r, a))
+}
+
+// handleSetAppStorage sets (or turns off, with "") the app's persistent
+// folder and redeploys. Turning it off keeps the volume, so turning it on
+// again brings the data back; the volume goes when the app is deleted.
+func (s *Server) handleSetAppStorage(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.loadApp(w, r)
+	if !ok {
+		return
+	}
+	if a.InVPS() {
+		writeError(w, 400, "a persistent folder is for apps in their own container; an app in a VPS can keep data in the VPS's /home")
+		return
+	}
+	var req struct {
+		DataPath string `json:"dataPath"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	p, err := cleanDataPath(req.DataPath)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if p == a.DataPath {
+		writeJSON(w, 200, s.appView(r, a))
+		return
+	}
+	s.mu.Lock()
+	busy := s.deploying[a.ID]
+	s.mu.Unlock()
+	if busy {
+		writeError(w, http.StatusConflict, errDeployInProgress.Error())
+		return
+	}
+	if err := s.store.SetAppDataPath(r.Context(), a.ID, p); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	a.DataPath = p
+	if p == "" {
+		s.info(r, "app.storage", subjApp, a.ID, a.Name, "%s no longer keeps a persistent folder (its volume is kept)", a.Name)
+	} else {
+		s.info(r, "app.storage", subjApp, a.ID, a.Name, "%s keeps %s across deploys", a.Name, p)
 	}
 	if _, err := s.startDeploy(a); errors.Is(err, errDeployInProgress) {
 		writeError(w, http.StatusConflict, "saved, but a deployment is already running; redeploy when it finishes")

@@ -102,6 +102,10 @@ export interface AppItem {
   installCmd: string;
   startCmd: string;
   wantRunning: boolean;
+  /** Folder in the container kept across deploys ("" = none). */
+  dataPath: string;
+  /** Docker volume holding dataPath, when one is set. */
+  dataVolume?: string;
 }
 
 /** How to install and start an app directly inside a VPS. */
@@ -473,6 +477,7 @@ export const api = {
     packages?: string;
     installCmd?: string;
     startCmd?: string;
+    dataPath?: string;
   }) => request<AppItem>("POST", "/apps", a),
   appEnv: (id: number) => request<EnvVarView[]>("GET", `/apps/${id}/env`),
   setAppEnv: (id: number, vars: EnvVarInput[]) =>
@@ -506,7 +511,10 @@ export const api = {
   deployApp: (id: number) => request<Deployment>("POST", `/apps/${id}/deploy`),
   appAction: (id: number, action: "start" | "stop") =>
     request<AppItem>("POST", `/apps/${id}/${action}`),
-  deleteApp: (id: number) => request<void>("DELETE", `/apps/${id}`),
+  deleteApp: (id: number, keepData = false) =>
+    request<void>("DELETE", `/apps/${id}${keepData ? "?keepData=true" : ""}`),
+  setAppStorage: (id: number, dataPath: string) =>
+    request<AppItem>("PUT", `/apps/${id}/storage`, { dataPath }),
   appLogs: (id: number) =>
     request<{ logs: string }>("GET", `/apps/${id}/logs?tail=300`),
   deployments: (id: number) =>

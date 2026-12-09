@@ -36,6 +36,9 @@ type AppSpec struct {
 	CPUs          float64
 	MemoryMB      int
 	Env           []string // NAME=value
+	// DataPath, if set, is a folder in the container kept in the app's
+	// persistent volume (AppVolumeName) across deploys.
+	DataPath string
 }
 
 // Terminal is an interactive shell session (a TTY) inside a container.
@@ -136,6 +139,9 @@ func VPSVolumeName(name string) string { return "lps-vps-" + name + "-home" }
 
 // VPSContainerName is the container name for a VPS.
 func VPSContainerName(name string) string { return "lps-vps-" + name }
+
+// AppVolumeName is the persistent data volume for an app.
+func AppVolumeName(name string) string { return "lps-app-" + name + "-data" }
 
 // AppContainerName is the container name for an app.
 func AppContainerName(name string) string { return "lps-app-" + name }

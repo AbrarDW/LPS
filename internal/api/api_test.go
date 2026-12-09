@@ -96,6 +96,9 @@ func (f *fakeEngine) CreateApp(_ context.Context, s docker.AppSpec) (string, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.appSpecs = append(f.appSpecs, s)
+	if s.DataPath != "" {
+		f.volumes[docker.AppVolumeName(s.Name)] = true
+	}
 	id := f.newID()
 	f.containers[id] = docker.StateStopped
 	return id, nil
