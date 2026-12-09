@@ -70,6 +70,18 @@ LPS fills in **system packages** (installed with apt if missing), an **install c
 
 A VPS publishes only its SSH port, so each VPS app gets a small relay container (`lps-relay-<name>`) that publishes the app's port on the PC. A VPS can't be deleted while apps run in it, and two apps in one VPS need different ports.
 
+## Persistent storage
+
+Every deploy of an app in its own container starts from a fresh container, so files the app writes are lost. To keep them, give the app a **persistent folder**: on the New app form, or later in the **Persistent storage** card on the app page (**Save & redeploy**).
+
+- The folder (for example `/data`) is kept in a Docker volume named `lps-app-<name>-data`. It survives redeploys, restarts and LPS updates. Point the app's database file or uploads folder there, e.g. `DATABASE_URL=sqlite:///data/app.db` on the **Environment** tab.
+- If the image already has files in that folder, Docker copies them into the volume the first time, along with their owner. If the app doesn't run as root, create the folder in your Dockerfile and give it to the app's user (`RUN mkdir /data && chown node /data`), or the app can't write to it.
+- Changing the folder keeps the data and moves it to the new path. Emptying the field stops using it but keeps the volume, so the data comes back if you set a folder again.
+- When you delete the app, its volume is deleted too, unless you tick **Keep the data volume**. A new app with the same name picks a kept volume up again.
+- System folders such as `/`, `/etc` or `/usr` can't be used.
+
+Apps that run inside a VPS don't need this: they can keep data in the VPS's `/home`, which is persistent. Keep it outside `~/apps/<name>`, which is replaced on every deploy.
+
 ## Environment variables and secrets
 
 On an app's **Environment** tab, add variables one by one or **paste a `.env` file**. Mark the secret ones as **secret**, then click **Save & redeploy**.

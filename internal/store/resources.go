@@ -109,7 +109,10 @@ type App struct {
 	AutoDeploy bool   `json:"autoDeploy"`
 	LastCommit string `json:"lastCommit"`
 	// QuickLink: a public Cloudflare quick link (trycloudflare.com) is on.
-	QuickLink bool      `json:"quickLink"`
+	QuickLink bool `json:"quickLink"`
+	// DataPath is a folder in the app's container kept in a persistent
+	// volume across deploys; "" = none. Only for apps in their own container.
+	DataPath  string    `json:"dataPath"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -125,13 +128,13 @@ func (a *App) InVPS() bool { return a.VPSID > 0 }
 
 const appCols = `id, name, source_path, container_port, host_port, cpus, memory_mb, container_id, public_port, dockerfile,
 	vps_id, source_kind, vps_path, packages, install_cmd, start_cmd, want_running,
-	git_url, git_branch, git_token, auto_deploy, last_commit, quick_link, created_at`
+	git_url, git_branch, git_token, auto_deploy, last_commit, quick_link, data_path, created_at`
 
 func scanApp(r scanner) (*App, error) {
 	a := &App{}
 	err := r.Scan(&a.ID, &a.Name, &a.SourcePath, &a.ContainerPort, &a.HostPort, &a.CPUs, &a.MemoryMB, &a.ContainerID, &a.PublicPort, &a.Dockerfile,
 		&a.VPSID, &a.SourceKind, &a.VPSPath, &a.Packages, &a.InstallCmd, &a.StartCmd, &a.WantRunning,
-		&a.GitURL, &a.GitBranch, &a.GitToken, &a.AutoDeploy, &a.LastCommit, &a.QuickLink, &a.CreatedAt)
+		&a.GitURL, &a.GitBranch, &a.GitToken, &a.AutoDeploy, &a.LastCommit, &a.QuickLink, &a.DataPath, &a.CreatedAt)
 	return a, err
 }
 
@@ -144,10 +147,10 @@ func (s *Store) CreateApp(ctx context.Context, a *App) error {
 	a.WantRunning = true
 	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (name, source_path, container_port, host_port, cpus, memory_mb, container_id, dockerfile,
 		vps_id, source_kind, vps_path, packages, install_cmd, start_cmd, want_running,
-		git_url, git_branch, git_token, auto_deploy, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`, a.Name, a.SourcePath, a.ContainerPort, a.HostPort, a.CPUs, a.MemoryMB, a.ContainerID, a.Dockerfile,
+		git_url, git_branch, git_token, auto_deploy, data_path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`, a.Name, a.SourcePath, a.ContainerPort, a.HostPort, a.CPUs, a.MemoryMB, a.ContainerID, a.Dockerfile,
 		a.VPSID, a.SourceKind, a.VPSPath, a.Packages, a.InstallCmd, a.StartCmd,
-		a.GitURL, a.GitBranch, a.GitToken, a.AutoDeploy, a.CreatedAt)
+		a.GitURL, a.GitBranch, a.GitToken, a.AutoDeploy, a.DataPath, a.CreatedAt)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -209,6 +212,12 @@ func (s *Store) SetAppContainer(ctx context.Context, id int64, containerID strin
 // SetAppDockerfile stores (or clears with "") an app's LPS-managed Dockerfile.
 func (s *Store) SetAppDockerfile(ctx context.Context, id int64, dockerfile string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE apps SET dockerfile = ? WHERE id = ?`, dockerfile, id)
+	return err
+}
+
+// SetAppDataPath sets (or clears with "") the folder kept in an app's volume.
+func (s *Store) SetAppDataPath(ctx context.Context, id int64, path string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE apps SET data_path = ? WHERE id = ?`, path, id)
 	return err
 }
 

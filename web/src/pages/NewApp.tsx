@@ -24,7 +24,7 @@ export function NewApp() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const [params] = useSearchParams();
-  const [form, setForm] = useState({ name: "", sourcePath: "", containerPort: "80", cpus: "0", memoryMb: "0" });
+  const [form, setForm] = useState({ name: "", sourcePath: "", containerPort: "80", cpus: "0", memoryMb: "0", dataPath: "" });
   const [portTouched, setPortTouched] = useState(false);
   const [template, setTemplate] = useState<Detection | null>(null);
   const [dockerfile, setDockerfile] = useState("");
@@ -101,6 +101,7 @@ export function NewApp() {
         containerPort: Number(form.containerPort),
         cpus: inVPS ? 0 : Number(form.cpus) || 0,
         memoryMb: inVPS ? 0 : Number(form.memoryMb) || 0,
+        ...(inVPS ? {} : { dataPath: form.dataPath.trim() }),
         ...(needsDockerfile ? { dockerfile, saveToProject: saveToProject && usePCFolder } : {}),
         ...(useGit
           ? { sourceKind: "git" as const, gitUrl: git.url.trim(), gitBranch: git.branch.trim(), gitToken: git.token.trim(), autoDeploy: git.autoDeploy }
@@ -374,6 +375,14 @@ export function NewApp() {
               </>
             )}
           </div>
+          {!inVPS && (
+            <Field
+              label="Persistent folder (optional)"
+              hint="A folder in the container kept across deploys and restarts, for a database file or uploads. Leave empty if the app keeps no data."
+            >
+              <Input value={form.dataPath} onChange={set("dataPath")} placeholder="/data" spellCheck={false} />
+            </Field>
+          )}
           <ErrorBox error={m.error} />
           <div className="flex gap-2">
             <Button type="submit" disabled={m.isPending || (usePCFolder && detect.isFetching) || (useGit && !gitChecked)}>
