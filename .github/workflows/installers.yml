@@ -400,9 +400,9 @@ jobs:
           body: |
             **Windows:** download `LPS-Setup-${{ needs.prepare.outputs.version }}.exe` below and run it (no administrator rights needed). Until the installer is code-signed, Chrome or Windows may warn about it; see [Download blocked?](https://github.com/${{ github.repository }}/blob/master/docs/install.md#download-blocked) in the install guide. Needs Windows 10/11 with WSL2 and Docker Desktop; the setup wizard walks you through both.
 
-            **Linux (Debian, Ubuntu):** download the `.deb` for your machine (`amd64` for most PCs, `arm64` for a Raspberry Pi or other ARM board) and install it with `sudo apt install ./lps_*.deb`. Needs Docker; see [Install on Linux](https://github.com/${{ github.repository }}#install-on-linux).
+            **Linux (Debian, Ubuntu):** download the `.deb` for your machine (`amd64` for most PCs, `arm64` for a Raspberry Pi or other ARM board) and install it with `sudo apt install ./lps_*.deb`. Needs Docker; see [Linux in the install guide](https://github.com/${{ github.repository }}/blob/master/docs/install.md#linux-debianubuntu).
 
-            **macOS (11 or later, Apple Silicon or Intel):** download `LPS-${{ needs.prepare.outputs.version }}-macOS.pkg` and open it. It isn't signed by Apple yet, so macOS may refuse to open it at first; see [Install on macOS](https://github.com/${{ github.repository }}#install-on-macos). Needs Docker Desktop, OrbStack or Colima.
+            **macOS (11 or later, Apple Silicon or Intel):** download `LPS-${{ needs.prepare.outputs.version }}-macOS.pkg` and open it. It isn't signed by Apple yet, so macOS may refuse to open it at first; see [macOS in the install guide](https://github.com/${{ github.repository }}/blob/master/docs/install.md#macos). Needs Docker Desktop, OrbStack or Colima.
 
             Check any file against the `.sha256` published next to it.
           files: dist/*
