@@ -58,7 +58,11 @@ func TestAppPersistentFolder(t *testing.T) {
 		t.Fatalf("view = %q %q", a.DataPath, a.DataVolume)
 	}
 	path := fmt.Sprintf("/api/apps/%d", a.ID)
-	idle := func() bool { var g appView; h.do("GET", path, nil, &g); return !g.Deploying && g.State == docker.StateRunning }
+	idle := func() bool {
+		var g appView
+		h.do("GET", path, nil, &g)
+		return !g.Deploying && g.State == docker.StateRunning
+	}
 	waitFor(t, idle)
 	if s := h.eng.lastAppSpec(); s.DataPath != "/data" || !h.eng.hasVolume(vol) {
 		t.Fatalf("spec = %+v", s)
